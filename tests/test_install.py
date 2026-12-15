@@ -90,9 +90,15 @@ class InstallTests(unittest.TestCase):
         (clone / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
         (clone / ".git").mkdir()
         drafts = self.root / "brouillons é"
-        with patch.object(install.subprocess, "run", return_value=SimpleNamespace(
-            stdout="discover prepare-create prepare-patch"
-        )) as run:
+        binary = self.root / "binaires avec espaces" / "rustkins-activity"
+        binary.parent.mkdir()
+        binary.touch()
+        with (
+            patch.object(install.activity, "release_binary", return_value=binary),
+            patch.object(install.subprocess, "run", return_value=SimpleNamespace(
+                stdout="--config discover prepare-create prepare-patch"
+            )) as run,
+        ):
             self.assertEqual(install.install(args(
                 profile="Alexis", author="l'auteur-é", activity_clone=str(clone), drafts_dir=str(drafts)
             )), [])
@@ -111,6 +117,8 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(encoding="utf-8"), "ancien\n")
             self.assertEqual(run.call_count, 6)
+            self.assertEqual(run.call_args_list[0].args[0], [str(binary), "--help"])
+            self.assertEqual(run.call_args_list[1].args[0], [str(binary), "setup"])
             self.assertEqual(self.config()["activity_clone"], str(clone))
 
     def test_preserves_existing_configuration_and_local_installed_files(self):

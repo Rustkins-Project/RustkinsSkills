@@ -2,9 +2,34 @@
 """Run the configured RustkinsActivity clone without exposing local paths to the agent."""
 
 import json
+import platform
 import subprocess
 import sys
 from pathlib import Path
+
+
+RELEASE_PR = 9
+
+
+def release_binary(config_dir):
+    if platform.machine().lower() not in ("x86_64", "amd64"):
+        return None
+    if sys.platform == "linux":
+        libc, version = platform.libc_ver()
+        version_parts = version.split(".")
+        if libc == "glibc" and all(part.isdecimal() for part in version_parts):
+            if tuple(map(int, version_parts)) >= (2, 34):
+                return config_dir / "bin" / f"pr-{RELEASE_PR}-linux-x86_64" / "rustkins-activity"
+    if sys.platform == "win32":
+        return config_dir / "bin" / f"pr-{RELEASE_PR}-windows-x86_64" / "rustkins-activity.exe"
+    return None
+
+
+def cli_command(config_dir):
+    binary = release_binary(config_dir)
+    if binary is not None and binary.is_file():
+        return [str(binary)]
+    return ["cargo", "run", "--quiet", "--locked", "--"]
 
 
 def run(arguments, home=None):
@@ -18,11 +43,14 @@ def run(arguments, home=None):
         if not (clone / "Cargo.toml").is_file() or not (clone / ".git").exists():
             raise ValueError("activity_clone n'est pas un clone RustkinsActivity")
         forwarded = list(arguments)
-        for index, argument in enumerate(forwarded[:-1]):
-            if argument == "--input":
+        for index, argument in enumerate(arguments):
+            if argument == "--input" and index + 1 < len(forwarded):
                 forwarded[index + 1] = str(Path(forwarded[index + 1]).expanduser().resolve())
+            elif argument.startswith("--input=") and argument != "--input=":
+                path = Path(argument.partition("=")[2]).expanduser().resolve()
+                forwarded[index] = f"--input={path}"
         return subprocess.run(
-            ["cargo", "activity", "--config", str(config_file), *forwarded],
+            [*cli_command(config_file.parent), "--config", str(config_file), *forwarded],
             cwd=clone,
             check=False,
         ).returncode

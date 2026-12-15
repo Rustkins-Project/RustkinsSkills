@@ -2,14 +2,21 @@
 """Install every available Rustkins skill for Codex and Claude Code."""
 
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import uuid
+import zipfile
 from contextlib import ExitStack
 from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+from shared import activity
 
 
 SKILLS_DIR = Path(__file__).resolve().parent / "skills"
@@ -17,6 +24,17 @@ SHARED_DIR = Path(__file__).resolve().parent / "shared"
 PROFILES = ("Timothy", "Alexis", "Loick")
 CLIENTS = (".codex", ".claude")
 ACTIVITY_KEYS = ("profile", "author", "activity_clone", "drafts_dir")
+ACTIVITY_RELEASE_URL = "https://github.com/Rustkins-Project/RustkinsActivity/releases/download"
+ACTIVITY_RELEASE_ASSETS = {
+    f"pr-{activity.RELEASE_PR}-linux-x86_64": (
+        "rustkins-activity-linux-x86_64.tar.gz",
+        "0f250570f718d583e6a7e4e73370d0a4a734de4b679b5c0960c43009b61663a1",
+    ),
+    f"pr-{activity.RELEASE_PR}-windows-x86_64": (
+        "rustkins-activity-windows-x86_64.zip",
+        "72ef41dd652b143b690d962f12f77f15ab863f609b048275c0908f22b2a90c16",
+    ),
+}
 
 
 def discover_skills():
@@ -104,16 +122,52 @@ def activity_configuration(values, create_drafts):
     return clone
 
 
-def check_activity_cli(clone, setup):
+def install_activity_release(config_dir):
+    binary = activity.release_binary(config_dir)
+    if binary is None or binary.is_file():
+        return
+
+    tag = binary.parent.name
+    archive_name, expected_hash = ACTIVITY_RELEASE_ASSETS[tag]
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=binary.parent) as directory:
+        archive = Path(directory) / archive_name
+        staged = Path(directory) / binary.name
+        try:
+            with urlopen(f"{ACTIVITY_RELEASE_URL}/{tag}/{archive_name}", timeout=15) as response:
+                with archive.open("wb") as destination:
+                    shutil.copyfileobj(response, destination)
+        except (URLError, TimeoutError) as error:
+            print(f"Release RustkinsActivity indisponible, utilisation de Cargo : {error}", file=sys.stderr)
+            return
+
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != expected_hash:
+            raise ValueError(f"Empreinte SHA-256 incorrecte pour la release RustkinsActivity {tag}")
+        with staged.open("wb") as destination:
+            if archive.suffix == ".zip":
+                with zipfile.ZipFile(archive) as package, package.open(binary.name) as source:
+                    shutil.copyfileobj(source, destination)
+            else:
+                with tarfile.open(archive, "r:gz") as package:
+                    member = package.getmember(binary.name)
+                    if not member.isfile():
+                        raise ValueError(f"Exécutable absent de la release RustkinsActivity {tag}")
+                    with package.extractfile(member) as source:
+                        shutil.copyfileobj(source, destination)
+        staged.chmod(0o755)
+        staged.replace(binary)
+
+
+def check_activity_cli(clone, command, setup):
     if setup:
-        subprocess.run(["cargo", "run", "--quiet", "--", "setup"], cwd=clone, check=True)
+        subprocess.run([*command, "setup"], cwd=clone, check=True)
         return
     help_text = subprocess.run(
-        ["cargo", "run", "--quiet", "--", "--help"], cwd=clone,
+        [*command, "--help"], cwd=clone,
         check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
     ).stdout
-    if any(command not in help_text for command in ("discover", "prepare-create", "prepare-patch")):
-        raise ValueError("La CLI RustkinsActivity doit inclure les commandes de phase 4")
+    if any(option not in help_text for option in ("--config", "discover", "prepare-create", "prepare-patch")):
+        raise ValueError("Mettre à jour RustkinsActivity vers une version qui accepte --config")
 
 
 def write_config_stage(config_file, values):
@@ -160,6 +214,7 @@ def install(args):
     available = []
     unavailable = []
     activity_clone = None
+    activity_command = None
     for skill in skills:
         missing = missing_requirements(skill)
         if missing:
@@ -169,7 +224,9 @@ def install(args):
             try:
                 clone = activity_configuration(activity_values, create_drafts=False)
                 if not getattr(args, "check", False):
-                    check_activity_cli(clone, setup=False)
+                    install_activity_release(config_file.parent)
+                    activity_command = activity.cli_command(config_file.parent)
+                    check_activity_cli(clone, activity_command, setup=False)
             except (ValueError, OSError, subprocess.CalledProcessError) as error:
                 unavailable.append(f"{skill.name} : {error}")
                 continue
@@ -217,7 +274,7 @@ def install(args):
 
         if activity_clone is not None:
             activity_configuration(values, create_drafts=True)
-            check_activity_cli(activity_clone, setup=True)
+            check_activity_cli(activity_clone, activity_command, setup=True)
 
         staged_config = write_config_stage(config_file, values)
         backup_id = uuid.uuid4().hex

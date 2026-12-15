@@ -34,7 +34,7 @@ Choix structurants : `gh` et `az` en priorité ; API directe seulement lorsque p
 ## Prérequis
 
 - Python 3 pour l'installateur. Chaque skill peut déclarer ses propres outils dans `requirements.json`.
-- Pour `rustkins-activity` : Git, Rust/Cargo et un clone RustkinsActivity à jour, sur `main`, avec les commandes `discover`, `prepare-create` et `prepare-patch`.
+- Pour `rustkins-activity` : Git, Rust/Cargo pour le hook pré-commit, et un clone RustkinsActivity à jour sur `main`.
 - Pour `rustkins-boards` : Azure CLI avec l'extension `azure-devops`, accès au projet Azure et configuration `--azure-organization` / `--azure-project`.
 - Pour `rustkins-work` : Git et GitHub CLI authentifié ; Azure CLI et le projet configuré si le travail concerne un work item.
 - Pour `rustkins-ask-team` : URL HTTPS du bot dans `discord.base_url` (HTTP limité à `127.0.0.1` ou `::1` pour la recette locale) et jeton client IA du développeur dans `RUSTKINS_DISCORD_AI_TOKEN` lors de l'envoi ou de la lecture.
@@ -51,7 +51,9 @@ Cloner ce dépôt et RustkinsActivity. Depuis le dossier RustkinsSkills, lancer 
 python install.py --profile Timothy --author <login-GitHub> --activity-clone <chemin-RustkinsActivity> --drafts-dir <dossier-persistant-hors-clone>
 ```
 
-Remplacer `Timothy` par `Alexis` ou `Loick` selon le poste. L'installateur crée `~/.rustkins-skills/config.json`, active le hook du clone Activity, copie chaque skill disponible vers `~/.codex/skills/<nom>` et `~/.claude/skills/<nom>`, et installe les helpers communs sous `~/.rustkins-skills/shared/`. Le lanceur `~/.rustkins-skills/shared/activity.py` lit ce fichier et exécute la CLI Activity dans le clone configuré ; la CLI lit directement le profil, l'auteur et le dossier de brouillons. L'agent n'a pas à recopier ces valeurs. Le dossier de brouillons reste hors clone et n'est jamais effacé par l'installateur. Relancer les clients si leurs skills sont chargés au démarrage.
+Remplacer `Timothy` par `Alexis` ou `Loick` selon le poste. L'installateur crée `~/.rustkins-skills/config.json`, active le hook du clone Activity et installe les skills et helpers pour Codex et Claude Code. Le lanceur `~/.rustkins-skills/shared/activity.py` retrouve le clone et exécute la CLI, qui lit le profil, l'auteur et le dossier de brouillons dans la configuration commune. Le dossier de brouillons reste hors clone. Relancer les clients si leurs skills sont chargés au démarrage.
+
+Sur Windows x86-64 et Linux x86-64 avec glibc 2.34 ou supérieure, l'installateur récupère la release RustkinsActivity de la PR #9, vérifie son SHA-256 et conserve l'exécutable sous `~/.rustkins-skills/bin/`. L'installateur et le lanceur utilisent cet exécutable. Si le téléchargement est indisponible ou si la plateforme ne dispose pas d'une archive compatible, ils utilisent Cargo avec le clone configuré. Le hook utilise toujours Cargo pour compiler le validateur depuis l'index Git.
 
 Les champs `--docs-clone`, `--azure-organization`, `--azure-project` et `--discord-base-url` sont facultatifs à l'installation. Ils alimentent respectivement `docs_clone`, `azure.organization`, `azure.project` et `discord.base_url` dans le même JSON UTF-8. Les deux options Azure sont nécessaires pour utiliser `rustkins-boards`. Ne pas y placer de token ou de PAT. Les clés déjà présentes sont conservées si leurs options ne sont pas fournies.
 
@@ -110,7 +112,7 @@ Exécuter les tests du dépôt des skills, puis ceux de la CLI Rust (chaque comm
 ```bash
 python -m unittest discover -s tests -v
 cargo test
-cargo activity validate
+cargo run --quiet --locked -- validate
 ```
 
 Pour la recette fonctionnelle, utiliser **un remote Git de test isolé**, ou une véritable intervention autorisée à journaliser (éviter les fausses fiches dans le journal officiel, car les activités clôturées sont immuables). Demander à Codex de créer puis publier une activité, vérifier sa présence sur `origin/main`, la faire reprendre par Claude Code sur le même poste, puis la clôturer. Contrôler les références de PR et le résumé Discord si ce flux est configuré. Vérifier une erreur de publication en conservant le même `operation_id` et en utilisant `recover` ; ne pas créer de doublon.
